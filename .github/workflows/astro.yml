@@ -4,6 +4,11 @@ on:
   push:
     branches: ["master"]
   workflow_dispatch:
+    inputs:
+      talk_date:
+        description: "Link the YouTube video of the talk on this date (YYYY-MM-DD); empty = latest talk of the past week"
+        required: false
+        default: ""
   schedule:
     # Wednesdays 16:00 UTC (17:00 or 18:00 Prague), after the talk ends
     - cron: "0 16 * * 3"
@@ -41,6 +46,7 @@ jobs:
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
           YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          TALK_DATE: ${{ inputs.talk_date }}
         run: node scripts/youtube-update.js
 
       - name: Commit talk updates

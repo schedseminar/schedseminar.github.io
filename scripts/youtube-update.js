@@ -1,4 +1,7 @@
-// Sets title/description on today's livestream VOD and stores its embed link in the talk JSON.
+// Sets title/description on the latest talk's livestream VOD and stores its embed link in the talk JSON.
+// Picks the most recent talk from the last 7 days that has no YouTube link yet, so a scheduled run
+// that GitHub starts late (even the next day) still finds it.
+// To handle an older talk, pass its date: node scripts/youtube-update.js YYYY-MM-DD (or TALK_DATE=YYYY-MM-DD).
 // Needs YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN (see scripts/youtube-auth.js).
 import { google } from 'googleapis';
 import { DateTime } from 'luxon';
@@ -14,21 +17,31 @@ if (!YOUTUBE_CLIENT_ID || !YOUTUBE_CLIENT_SECRET || !YOUTUBE_REFRESH_TOKEN) {
 }
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), '../src/content/talks');
-const today = DateTime.now().setZone('Europe/Prague').toISODate();
+const now = DateTime.now().setZone('Europe/Prague');
+const today = now.toISODate();
+const weekAgo = now.minus({ days: 7 }).toISODate();
+const wanted = (process.argv[2] || process.env.TALK_DATE || '').trim();
+if (wanted && !/^\d{4}-\d{2}-\d{2}$/.test(wanted)) {
+    console.error(`Talk date must be YYYY-MM-DD, got "${wanted}".`);
+    process.exit(1);
+}
+const [from, to] = wanted ? [wanted, wanted] : [weekAgo, today];
 
 const entry = fs.readdirSync(dir)
     .filter(f => f.endsWith('.json'))
     .map(f => ({ file: path.join(dir, f), data: JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')) }))
-    .find(t => t.data.datePrague === today);
+    .filter(t => t.data.datePrague >= from && t.data.datePrague <= to)
+    .sort((a, b) => b.data.datePrague.localeCompare(a.data.datePrague))[0];
 
 if (!entry) {
-    console.log(`No talk on ${today}.`);
-    process.exit(0);
+    console.log(wanted ? `No talk on ${wanted}.` : `No talk between ${weekAgo} and ${today}.`);
+    process.exit(wanted ? 1 : 0);
 }
 if (entry.data.youtubeEmbed) {
-    console.log('Talk already has a YouTube link.');
+    console.log(`Talk on ${entry.data.datePrague} already has a YouTube link.`);
     process.exit(0);
 }
+const talkDate = entry.data.datePrague;
 
 const auth = new google.auth.OAuth2(YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET);
 auth.setCredentials({ refresh_token: YOUTUBE_REFRESH_TOKEN });
@@ -42,11 +55,11 @@ const ids = items.data.items.map(i => i.contentDetails.videoId);
 const videos = await youtube.videos.list({ part: ['snippet', 'liveStreamingDetails'], id: ids });
 const candidates = videos.data.items.filter(v => {
     const when = v.liveStreamingDetails?.actualStartTime ?? v.snippet.publishedAt;
-    return DateTime.fromISO(when).setZone('Europe/Prague').toISODate() === today;
+    return DateTime.fromISO(when).setZone('Europe/Prague').toISODate() === talkDate;
 });
 
 if (candidates.length !== 1) {
-    console.error(`Expected one video from ${today}, found ${candidates.length}.`);
+    console.error(`Expected one video from ${talkDate}, found ${candidates.length}.`);
     process.exit(1);
 }
 
